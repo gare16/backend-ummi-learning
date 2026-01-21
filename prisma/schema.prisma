@@ -1,0 +1,195 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model activity_logs {
+  id         BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  user_id    Int?      @db.UnsignedInt
+  aktivitas  String    @db.VarChar(100)
+  deskripsi  String?   @db.Text
+  ip_address String?   @db.VarChar(45)
+  created_at DateTime? @default(now()) @db.Timestamp(0)
+  users      users?    @relation(fields: [user_id], references: [id], map: "fk_log_user")
+
+  @@index([aktivitas], map: "idx_aktivitas")
+  @@index([created_at], map: "idx_created_at")
+  @@index([user_id], map: "idx_user_id")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model audio_recordings {
+  id             Int            @id @default(autoincrement()) @db.UnsignedInt
+  user_id        Int            @db.UnsignedInt
+  evaluasi_id    Int            @db.UnsignedInt
+  file_name      String         @db.VarChar(255)
+  file_path      String         @db.VarChar(500)
+  file_size      Int            @default(0) @db.UnsignedInt
+  duration       Decimal        @default(0.00) @db.Decimal(5, 2)
+  mime_type      String         @default("audio/mpeg") @db.VarChar(50)
+  score          Int            @default(0) @db.UnsignedTinyInt
+  is_passed      Boolean        @default(false)
+  attempt_number Int            @default(1) @db.UnsignedInt
+  feedback       String?        @db.Text
+  recorded_at    DateTime       @db.DateTime(0)
+  created_at     DateTime?      @default(now()) @db.Timestamp(0)
+  updated_at     DateTime?      @default(now()) @db.Timestamp(0)
+  evaluasi_items evaluasi_items @relation(fields: [evaluasi_id], references: [id], onDelete: Cascade, map: "fk_recording_evaluasi")
+  users          users          @relation(fields: [user_id], references: [id], onDelete: Cascade, map: "fk_recording_user")
+
+  @@index([created_at], map: "idx_created_at")
+  @@index([evaluasi_id], map: "idx_evaluasi_id")
+  @@index([is_passed], map: "idx_is_passed")
+  @@index([recorded_at], map: "idx_recorded_at")
+  @@index([score], map: "idx_score")
+  @@index([user_id, evaluasi_id], map: "idx_user_evaluasi")
+  @@index([user_id], map: "idx_user_id")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model daily_attempt_limits {
+  id             Int            @id @default(autoincrement()) @db.UnsignedInt
+  user_id        Int            @db.UnsignedInt
+  evaluasi_id    Int            @db.UnsignedInt
+  attempt_date   DateTime       @db.Date
+  attempt_count  Int            @default(1) @db.UnsignedTinyInt
+  created_at     DateTime?      @default(now()) @db.Timestamp(0)
+  updated_at     DateTime?      @default(now()) @db.Timestamp(0)
+  evaluasi_items evaluasi_items @relation(fields: [evaluasi_id], references: [id], onDelete: Cascade, map: "fk_limit_evaluasi")
+  users          users          @relation(fields: [user_id], references: [id], onDelete: Cascade, map: "fk_limit_user")
+
+  @@unique([user_id, evaluasi_id, attempt_date], map: "unique_daily_attempt")
+  @@index([attempt_date], map: "idx_attempt_date")
+  @@index([evaluasi_id], map: "idx_evaluasi_id")
+  @@index([user_id], map: "idx_user_id")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model evaluasi_items {
+  id                   Int                    @id @default(autoincrement()) @db.UnsignedInt
+  halaman              Int                    @db.UnsignedTinyInt
+  urutan               Int                    @db.UnsignedTinyInt
+  tipe                 evaluasi_items_tipe    @default(kalimat)
+  teks_arab            String                 @db.VarChar(500)
+  transliterasi        String?                @db.VarChar(500)
+  pokok_bahasan        String?                @db.VarChar(255)
+  is_active            Boolean                @default(true)
+  created_at           DateTime?              @default(now()) @db.Timestamp(0)
+  updated_at           DateTime?              @default(now()) @db.Timestamp(0)
+  audio_recordings     audio_recordings[]
+  daily_attempt_limits daily_attempt_limits[]
+  evaluasi_results     evaluasi_results[]
+
+  @@index([halaman], map: "idx_halaman")
+  @@index([is_active], map: "idx_is_active")
+  @@index([tipe], map: "idx_tipe")
+  @@index([urutan], map: "idx_urutan")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model evaluasi_results {
+  id             Int            @id @default(autoincrement()) @db.UnsignedInt
+  user_id        Int            @db.UnsignedInt
+  evaluasi_id    Int            @db.UnsignedInt
+  score          Int            @default(0) @db.UnsignedInt
+  feedback       String?        @db.Text
+  audio_path     String?        @db.VarChar(500)
+  created_at     DateTime?      @default(now()) @db.Timestamp(0)
+  updated_at     DateTime?      @default(now()) @db.Timestamp(0)
+  evaluasi_items evaluasi_items @relation(fields: [evaluasi_id], references: [id], onDelete: Cascade, map: "fk_result_evaluasi")
+  users          users          @relation(fields: [user_id], references: [id], onDelete: Cascade, map: "fk_result_user")
+
+  @@index([created_at], map: "idx_created_at")
+  @@index([evaluasi_id], map: "idx_evaluasi_id")
+  @@index([score], map: "idx_score")
+  @@index([user_id], map: "idx_user_id")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model materi {
+  id            Int             @id @default(autoincrement()) @db.UnsignedInt
+  halaman       Int             @unique(map: "unique_halaman") @db.UnsignedTinyInt
+  judul         String          @db.VarChar(255)
+  deskripsi     String?         @db.Text
+  urutan        Int             @default(0) @db.UnsignedTinyInt
+  is_active     Boolean         @default(true)
+  created_at    DateTime?       @default(now()) @db.Timestamp(0)
+  updated_at    DateTime?       @default(now()) @db.Timestamp(0)
+  user_progress user_progress[]
+
+  @@index([is_active], map: "idx_is_active")
+  @@index([urutan], map: "idx_urutan")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model settings {
+  id            Int       @id @default(autoincrement()) @db.UnsignedInt
+  setting_key   String    @unique(map: "unique_key") @db.VarChar(100)
+  setting_value String?   @db.Text
+  deskripsi     String?   @db.VarChar(255)
+  created_at    DateTime? @default(now()) @db.Timestamp(0)
+  updated_at    DateTime? @default(now()) @db.Timestamp(0)
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model user_progress {
+  id              Int                  @id @default(autoincrement()) @db.UnsignedInt
+  user_id         Int                  @db.UnsignedInt
+  materi_id       Int                  @db.UnsignedInt
+  status          user_progress_status @default(belum_mulai)
+  progress_persen Int                  @default(0) @db.UnsignedTinyInt
+  completed_at    DateTime?            @db.DateTime(0)
+  created_at      DateTime?            @default(now()) @db.Timestamp(0)
+  updated_at      DateTime?            @default(now()) @db.Timestamp(0)
+  materi          materi               @relation(fields: [materi_id], references: [id], onDelete: Cascade, map: "fk_progress_materi")
+  users           users                @relation(fields: [user_id], references: [id], onDelete: Cascade, map: "fk_progress_user")
+
+  @@unique([user_id, materi_id], map: "unique_user_materi")
+  @@index([materi_id], map: "idx_materi_id")
+  @@index([status], map: "idx_status")
+  @@index([user_id], map: "idx_user_id")
+}
+
+/// This model or at least one of its fields has comments in the database, and requires an additional setup for migrations: Read more: https://pris.ly/d/database-comments
+model users {
+  id                   Int                    @id @default(autoincrement()) @db.UnsignedInt
+  nama                 String                 @unique(map: "unique_nama") @db.VarChar(100)
+  password             String                 @db.VarChar(255)
+  kelas                String?                @db.VarChar(20)
+  role                 users_role             @default(siswa)
+  is_active            Boolean                @default(true)
+  last_login           DateTime?              @db.DateTime(0)
+  created_at           DateTime?              @default(now()) @db.Timestamp(0)
+  updated_at           DateTime?              @default(now()) @db.Timestamp(0)
+  activity_logs        activity_logs[]
+  audio_recordings     audio_recordings[]
+  daily_attempt_limits daily_attempt_limits[]
+  evaluasi_results     evaluasi_results[]
+  user_progress        user_progress[]
+
+  @@index([is_active], map: "idx_is_active")
+  @@index([kelas], map: "idx_kelas")
+  @@index([role], map: "idx_role")
+}
+
+enum evaluasi_items_tipe {
+  kalimat
+  kata
+}
+
+enum user_progress_status {
+  belum_mulai
+  sedang_belajar
+  completed
+}
+
+enum users_role {
+  siswa
+  guru
+  admin
+}
