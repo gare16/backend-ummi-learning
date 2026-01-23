@@ -9,6 +9,7 @@ import { AudioService } from "../services/AudioService";
 import { AudioRecordingModel } from "../models/AudioRecording";
 import { EvaluationResultModel } from "../models/EvaluationResult";
 import { DailyAttemptLimitModel } from "../models/DailyAttemptLimit";
+import { ResponseHandler } from "../lib/ResponseHandler";
 
 const execPromise = promisify(exec);
 
@@ -32,24 +33,35 @@ export class AudioController {
   static upload = upload;
 
   static async evaluateAudio(req: Request, res: Response) {
+    let audioPath = "";
+    const convertedAudioPath = "";
+
     try {
       if (!req.file) {
-        return res.status(400).json({ error: "No audio file uploaded" });
+        return ResponseHandler.sendBadRequest(
+          res,
+          "No audio file uploaded",
+          "NO_FILE_UPLOADED",
+        );
       }
 
-      const audioPath = req.file.path;
+      audioPath = req.file.path;
       const userId = parseInt(req.body.userId, 10);
       const evaluasiId = parseInt(req.body.evaluasiId, 10);
-      const duration = req.body.duration;
 
       // Validate required parameters
       if (!userId || !evaluasiId) {
-        return res.status(400).json({ error: "Missing userId or evaluasiId" });
+        return ResponseHandler.sendBadRequest(
+          res,
+          "Missing userId or evaluasiId",
+          "MISSING_PARAMETERS",
+        );
       }
 
       // Check daily attempt limit
       const today = new Date();
-      today.setHours(0, 0, 0, 0); // Set to start of day for comparison
+
+      console.log(today);
 
       const dailyLimitRecord =
         await DailyAttemptLimitModel.findByUserIdAndEvaluationIdAndDate(
@@ -66,11 +78,11 @@ export class AudioController {
         dailyLimitRecord &&
         dailyLimitRecord.attempt_count >= DAILY_ATTEMPT_LIMIT
       ) {
-        return res.status(429).json({
-          success: false,
-          code: "DAILY_ATTEMPT_LIMIT_EXCEEDED",
-          message: `Daily attempt limit exceeded. You can only try ${DAILY_ATTEMPT_LIMIT} times per day for this evaluation.`,
-        });
+        return ResponseHandler.sendTooManyRequests(
+          res,
+          `Daily attempt limit exceeded. You can only try ${DAILY_ATTEMPT_LIMIT} times per day for this evaluation.`,
+          "DAILY_ATTEMPT_LIMIT_EXCEEDED",
+        );
       }
 
       // Determine the attempt number based on previous recordings for today
@@ -89,66 +101,99 @@ export class AudioController {
       );
 
       if (result.success) {
-        // Get file stats for the audio recording
-        const fileStats = await fs.promises.stat(audioPath);
+        try {
+          // Get file stats for the audio recording
+          const fileStats = await fs.promises.stat(audioPath);
 
-        // Calculate duration from the audio file if not provided in request
-        let audioDuration = Number(duration);
-        if (!audioDuration || isNaN(audioDuration)) {
-          audioDuration = await this.getAudioDuration(audioPath);
+          // Calculate duration from the audio file if not provided in request
+          const audioDuration =
+            await AudioController.getAudioDuration(audioPath);
+
+          const payloadAudioRecording = {
+            user_id: userId,
+            evaluasi_id: evaluasiId,
+            file_name: req.file.filename,
+            file_path: audioPath,
+            file_size: fileStats.size,
+            duration: audioDuration,
+            mime_type: req.file.mimetype,
+            score: result.score,
+            is_passed: (result.score ? result.score : 0) >= 70,
+            attempt_number: attemptNumber,
+            feedback: result.feedback,
+            recorded_at: new Date(),
+          };
+
+          // Store audio recording in the database
+          await AudioRecordingModel.create(payloadAudioRecording);
+
+          // Store evaluation result in the database
+          await EvaluationResultModel.create({
+            user_id: userId,
+            evaluasi_id: evaluasiId,
+            score: result.score ? result.score : 0,
+            feedback: result.feedback,
+            audio_path: audioPath,
+          });
+
+          // Increment the daily attempt count
+          await DailyAttemptLimitModel.incrementAttempt(userId, evaluasiId);
+        } catch (dbError) {
+          console.error("Database error during audio evaluation:", dbError);
+          // Clean up the uploaded file if there's a database error
+          if (req.file && fs.existsSync(req.file.path)) {
+            fs.unlinkSync(req.file.path);
+          }
+          if (convertedAudioPath && fs.existsSync(convertedAudioPath)) {
+            fs.unlinkSync(convertedAudioPath);
+          }
+          return ResponseHandler.sendInternalServerError(
+            res,
+            "Database error occurred during evaluation",
+            "DATABASE_ERROR",
+          );
         }
-
-        const payloadAudioRecording = {
-          user_id: userId,
-          evaluasi_id: evaluasiId,
-          file_name: req.file.filename,
-          file_path: audioPath,
-          file_size: fileStats.size,
-          duration: audioDuration,
-          mime_type: req.file.mimetype,
-          score: result.score,
-          is_passed: (result.score ? result.score : 0) >= 70,
-          attempt_number: attemptNumber,
-          feedback: result.feedback,
-          recorded_at: new Date(),
-        };
-
-        console.log({ payloadAudioRecording });
-
-        // Store audio recording in the database
-        await AudioRecordingModel.create(payloadAudioRecording);
-
-        // Store evaluation result in the database
-        await EvaluationResultModel.create({
-          user_id: userId,
-          evaluasi_id: evaluasiId,
-          score: result.score ? result.score : 0,
-          feedback: result.feedback,
-          audio_path: audioPath,
-        });
-
-        // Increment the daily attempt count
-        await DailyAttemptLimitModel.incrementAttempt(
-          userId,
-          evaluasiId,
-          new Date(),
-        );
       }
 
       // Clean up the uploaded file after all processing is complete
-      if (fs.existsSync(audioPath)) {
+      if (fs.existsSync(req.file.path) && req.file.path !== audioPath) {
+        fs.unlinkSync(req.file.path);
+      }
+
+      // Clean up the converted file if it was created
+      if (convertedAudioPath && fs.existsSync(convertedAudioPath)) {
+        fs.unlinkSync(convertedAudioPath);
+      }
+
+      return ResponseHandler.sendSuccess(
+        res,
+        result,
+        "Audio evaluated successfully",
+      );
+    } catch (error) {
+      // Clean up the uploaded file if there's an error
+      if (
+        audioPath &&
+        fs.existsSync(audioPath) &&
+        audioPath !== req.file?.path
+      ) {
         fs.unlinkSync(audioPath);
       }
 
-      res.json(result);
-    } catch (error) {
-      // Clean up the uploaded file if there's an error
       if (req.file && fs.existsSync(req.file.path)) {
         fs.unlinkSync(req.file.path);
       }
 
+      if (convertedAudioPath && fs.existsSync(convertedAudioPath)) {
+        fs.unlinkSync(convertedAudioPath);
+      }
+
       console.error("Error evaluating audio:", error);
-      res.status(500).json({ error: "Something went wrong during evaluation" });
+      return ResponseHandler.sendInternalServerError(
+        res,
+        "Something went wrong during evaluation",
+        "INTERNAL_SERVER_ERROR",
+      );
     }
   }
 

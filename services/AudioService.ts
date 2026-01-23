@@ -15,6 +15,9 @@ interface TranscriptionResult {
   alternatives: TranscriptionAlternative[];
 }
 
+// Get timeout from environment variable or default to 300 seconds (5 minutes)
+const TRANSCRIPTION_TIMEOUT =
+  parseInt(process.env.TRANSCRIPTION_TIMEOUT || "300", 10) * 1000; // Convert to milliseconds
 const API_KEY = process.env.SPEECHMATICS_API_KEY || "";
 
 const client = new BatchClient({
@@ -39,6 +42,26 @@ interface EvaluationResult {
   evaluationResultId?: number;
 }
 
+// Helper function to wrap a promise with a timeout
+function timeoutPromise<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Transcription timeout after ${ms}ms`));
+    }, ms);
+
+    promise.then(
+      (res) => {
+        clearTimeout(timer);
+        resolve(res);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 export class AudioService {
   static async transcribeAndEvaluate(
     audioPath: string,
@@ -48,69 +71,101 @@ export class AudioService {
       throw new Error("Audio path is required");
     }
 
+    console.log(`Transcribing audio file: ${audioPath}`);
+
     // Determine the MIME type based on file extension
     const mimeType = this.getMimeType(audioPath);
+    console.log(`Detected MIME type: ${mimeType}`);
+
     const blob = await openAsBlob(audioPath);
     const file = new Blob([blob], { type: mimeType }) as unknown as File;
 
-    const response = await client.transcribe(
-      file,
-      {
-        transcription_config: {
-          language: "ar",
-          operating_point: "enhanced",
-        },
-      },
-      "json-v2",
-    );
+    try {
+      // Wrap the transcribe call with timeout
+      const response = await timeoutPromise(
+        client.transcribe(
+          file,
+          {
+            transcription_config: {
+              language: "ar",
+              operating_point: "enhanced",
+            },
+          },
+          "json-v2",
+        ),
+        TRANSCRIPTION_TIMEOUT,
+      );
 
-    let transcription = "";
-    if (typeof response === "string") {
-      transcription = response;
-    } else {
+      let transcription = "";
+      if (typeof response === "string") {
+        transcription = response;
+      } else {
+        const typedResponse = response as unknown as {
+          results: TranscriptionResult[];
+        };
+        transcription = typedResponse.results
+          .map((r) => r.alternatives[0]?.content || "")
+          .join(" ");
+      }
+
+      console.log(
+        `Transcription result: ${transcription.substring(0, 100)}...`,
+      );
+
+      // Align hasil transcript dengan ayat Quran (simplified)
+      const quranText = await this.getQuranText(evaluasiId);
+
+      if (!quranText) {
+        return {
+          success: false,
+          code: "ENOTFOUND",
+          message: "This Model doesn't exist.",
+        };
+      }
+      const mistakes = this.checkMistakes(transcription, quranText.teksArab);
+
+      // Score evaluasi
+      const score = Math.max(0, 100 - mistakes.length * 10);
+
+      // Check if response has results to determine success
       const typedResponse = response as unknown as {
         results: TranscriptionResult[];
       };
-      transcription = typedResponse.results
-        .map((r) => r.alternatives[0]?.content || "")
-        .join(" ");
-    }
+      const hasResults =
+        typeof response !== "string" && typedResponse.results?.length > 0;
 
-    // Align hasil transcript dengan ayat Quran (simplified)
-    const quranText = await this.getQuranText(evaluasiId);
+      if (!hasResults) {
+        return {
+          success: false,
+          message: "can't transcribe this. Please try again later!",
+        };
+      } else {
+        return {
+          success: true,
+          score: score,
+          feedback: getFeedbackByScore(score),
+          subject: quranText.subject ?? "",
+          page: quranText.page,
+          mistakes: mistakes,
+        };
+      }
+    } catch (error) {
+      console.error("Transcription error:", error);
 
-    if (!quranText) {
+      // Handle timeout specifically
+      if (error instanceof Error && error.message.includes("timeout")) {
+        return {
+          success: false,
+          code: "ETIMEOUT",
+          message: `Transcription timed out after ${TRANSCRIPTION_TIMEOUT / 1000} seconds. Please try again with a shorter audio file or check your connection.`,
+        };
+      }
+
+      // Handle other errors
       return {
         success: false,
-        code: "ENOTFOUND",
-        message: "This Model doesn't exist.",
-      };
-    }
-    const mistakes = this.checkMistakes(transcription, quranText.teksArab);
-
-    // Score evaluasi
-    const score = Math.max(0, 100 - mistakes.length * 10);
-
-    // Check if response has results to determine success
-    // const typedResponse = response as unknown as {
-    //   results: TranscriptionResult[];
-    // };
-    // const hasResults =
-    //   typeof response !== "string" && typedResponse.results?.length > 0;
-
-    if (!score) {
-      return {
-        success: false,
-        message: "can't transcribe this. Please try again later!",
-      };
-    } else {
-      return {
-        success: true,
-        score: score,
-        feedback: getFeedbackByScore(score),
-        subject: quranText.subject ?? "",
-        page: quranText.page,
-        mistakes: mistakes,
+        code: "EUNKNOWN",
+        message: `An error occurred during transcription: ${(error as Error).message}`,
       };
     }
   }

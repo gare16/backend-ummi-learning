@@ -50,19 +50,19 @@ export class DailyAttemptLimitModel {
     evaluasiId: number,
     date: Date,
   ) {
-    // Format the date to match the Date field in the database (without time)
     const startOfDay = new Date(date);
     startOfDay.setHours(0, 0, 0, 0);
 
     const endOfDay = new Date(date);
     endOfDay.setHours(23, 59, 59, 999);
 
-    return await prisma.daily_attempt_limits.findUnique({
+    return prisma.daily_attempt_limits.findFirst({
       where: {
-        user_id_evaluasi_id_attempt_date: {
-          user_id: userId,
-          evaluasi_id: evaluasiId,
-          attempt_date: startOfDay,
+        user_id: userId,
+        evaluasi_id: evaluasiId,
+        attempt_date: {
+          gte: startOfDay,
+          lte: endOfDay,
         },
       },
     });
@@ -82,20 +82,18 @@ export class DailyAttemptLimitModel {
     });
   }
 
-  static async incrementAttempt(
-    userId: number,
-    evaluasiId: number,
-    date: Date,
-  ) {
-    const startOfDay = new Date(date);
-    startOfDay.setHours(0, 0, 0, 0);
+  static async incrementAttempt(userId: number, evaluasiId: number) {
+    const date = new Date();
+    const startOfDayUTC = new Date(
+      Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()),
+    );
 
     return await prisma.daily_attempt_limits.upsert({
       where: {
         user_id_evaluasi_id_attempt_date: {
           user_id: userId,
           evaluasi_id: evaluasiId,
-          attempt_date: startOfDay,
+          attempt_date: startOfDayUTC,
         },
       },
       update: {
@@ -107,7 +105,7 @@ export class DailyAttemptLimitModel {
       create: {
         user_id: userId,
         evaluasi_id: evaluasiId,
-        attempt_date: startOfDay,
+        attempt_date: startOfDayUTC,
         attempt_count: 1,
       },
     });
